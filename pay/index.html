@@ -58,17 +58,24 @@
   var e = (qs.get('t')||'').trim(); // secure per-client portal token (Sept 17 2026)
   var eq = (qs.get('e')||'').trim(); // estimate number hint (which of this client's quotes this email is about)
   var qq = (qs.get('q')||'').trim(); // estimate GUID link — [quotelinkurl] merge, SAP's own proposal credential (Sept 18 2026)
+  // season comes from the renewal portal (s=summer|spring|fall|annual|snow) so the page, the ANet
+  // receipt and the SAP prepay invoice all name what the client is actually paying for.
+  var SEASONS = { snow:'Snow', spring:'Spring', summer:'Summer', fall:'Fall', annual:'Annual' };
+  var seasRaw = (qs.get('s')||'').toLowerCase().trim();
+  var season = SEASONS[seasRaw] ? seasRaw : '';
+  var seasonWord = season ? (season === 'annual' ? 'year' : season) : 'season';
+  var seasonCap = season ? SEASONS[season] : 'Season';
   var content = document.getElementById('content');
 
   function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function fail(msg){
-    content.innerHTML = '<h1>Prepay Your Snow Season</h1><p style="color:#b91c1c;font-weight:600;">' + msg + '</p><p class="small">You can also call our office at 250-489-2031 and we\'ll take your prepayment over the phone.</p>';
+    content.innerHTML = '<h1>Prepay Your ' + seasonCap + ' Season</h1><p style="color:#b91c1c;font-weight:600;">' + msg + '</p><p class="small">You can also call our office at 250-489-2031 and we\'ll take your prepayment over the phone.</p>';
   }
   function money(n){ return '$' + Number(n).toFixed(2); }
 
   if(qs.get('paid')){
     document.title = 'Payment Received — Thank You';
-    content.innerHTML = '<h1>Thank You!</h1><p><span class="ok">&#10003;</span></p><p style="font-size:17px;">Your season prepayment has been received. A receipt is on its way to your email, and your account is all set for winter.</p><p class="small">You can close this page.</p>';
+    content.innerHTML = '<h1>Thank You!</h1><p><span class="ok">&#10003;</span></p><p style="font-size:17px;">Your ' + seasonWord + ' prepayment has been received. A receipt is on its way to your email, and your account is all set for your ' + seasonWord + '.</p><p class="small">You can close this page.</p>';
     return;
   }
   if(qs.get('cancel')){
@@ -80,7 +87,7 @@
     return;
   }
 
-  fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({t:e, e:eq, q:qq, mode:'summary'})})
+  fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({t:e, e:eq, q:qq, mode:'summary', season:season})})
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(j.error){ fail(j.error==='link_invalid' ? 'This secure link is no longer valid. Please use the exact button from your renewal email, or call our office.' : 'We couldn\'t load your renewal right now. Please try again in a few minutes, or call our office at 250-489-2031.'); return; }
@@ -98,19 +105,21 @@
         itemsHtml += '</div>';
       }
 
-      var html = '<h1>Prepay Your Snow Season</h1>'
+      var sCap = SEASONS[String(j.season||'').toLowerCase()] || seasonCap;
+      var sWord = String(j.season||'') ? (String(j.season).toLowerCase() === 'annual' ? 'year' : String(j.season).toLowerCase()) : seasonWord;
+      var html = '<h1>Prepay Your ' + sCap + ' Season</h1>'
         + '<p class="addr">' + esc(j.client) + (j.address ? ' &mdash; ' + esc(j.address) : '') + '</p>'
         + itemsHtml
         + '<div class="line"><span>Season Subtotal</span><span>' + money(j.subtotal) + '</span></div>'
         + '<div class="line"><span>GST</span><span>' + money(j.tax) + '</span></div>'
-        + '<div class="totalline"><span>Total Season Cost</span><span>' + money(j.total) + '</span></div>'
+        + '<div class="totalline"><span>Total ' + sCap + ' Season Cost</span><span>' + money(j.total) + '</span></div>'
         + '<button id="paybtn" class="btn">Pay ' + money(j.total) + ' Now &nbsp;&rarr;</button>'
         + '<p class="small" style="margin-top:14px;"><span class="shield">&#128274;</span>You\'ll be taken to Authorize.net\'s bank-grade encrypted form to enter your card. Your card details never touch our systems.</p>';
       content.innerHTML = html;
       document.getElementById('paybtn').addEventListener('click', function(ev){
         ev.preventDefault();
         var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Taking you to the secure form&hellip;';
-        fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({t:e, e:eq, q:qq, mode:'pay'})})
+        fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({t:e, e:eq, q:qq, mode:'pay', season:season})})
           .then(function(r){ return r.json(); })
           .then(function(j2){
             if(j2.error){ btn.disabled = false; btn.innerHTML = 'Pay Now &nbsp;&rarr;'; fail(j2.error==='not_found' ? 'We couldn\'t find that renewal quote.' : 'We couldn\'t reach the secure payment form. Please try again in a few minutes, or call our office.'); return; }
