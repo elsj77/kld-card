@@ -54,6 +54,10 @@
 <script>
 (function(){
   var API = 'https://doc-pro-781789de.base44.app/functions/anetPrepayPay';
+  // Service lines (Nov 27 2026): anetPrepayPay returns totals but an EMPTY item list for package
+  // estimates, so a client about to pay $693 saw no services at all. snowRenewCharge's lookup
+  // already expands SAP packages into their rounds, so read the breakdown from there.
+  var API_ITEMS = 'https://doc-pro-781789de.base44.app/functions/snowRenewCharge';
   var qs = new URLSearchParams(location.search);
   var e = (qs.get('t')||'').trim(); // secure per-client portal token (Sept 17 2026)
   var eq = (qs.get('e')||'').trim(); // estimate number hint (which of this client's quotes this email is about)
@@ -72,6 +76,27 @@
     content.innerHTML = '<h1>Prepay Your ' + seasonCap + ' Season</h1><p style="color:#b91c1c;font-weight:600;">' + msg + '</p><p class="small">You can also call our office at 250-489-2031 and we\'ll take your prepayment over the phone.</p>';
   }
   function money(n){ return '$' + Number(n).toFixed(2); }
+  // a package parent carries no amount of its own (its rounds do), so it prints as a heading
+  function renderItems(items){
+    if(!Array.isArray(items) || !items.length) return '';
+    var out = '<div class="items"><div class="items-head"><span>Your Season Services</span><span>Amount</span></div>';
+    items.forEach(function(it){
+      var total = Number(it.total || 0), qty = Number(it.qty || 0), rate = Number(it.rate || 0);
+      var indent = it.parent ? ' style="padding-left:16px;"' : '';
+      out += '<div class="item"><div' + indent + '><div class="item-name">' + esc(it.name || 'Service') + '</div>'
+        + (it.desc ? '<div class="item-desc">' + esc(it.desc) + '</div>' : '')
+        + (qty > 1 && total > 0 ? '<div class="item-desc">' + qty + ' &times; ' + money(rate) + '</div>' : '')
+        + '</div><div class="item-total">' + (total > 0 ? money(total) : '') + '</div></div>';
+    });
+    out += '</div>';
+    return out;
+  }
+  function loadItems(cb){
+    fetch(API_ITEMS, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({t:e, e:eq, q:qq, mode:'lookup'})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){ cb(Array.isArray(j && j.items) ? j.items : []); })
+      .catch(function(){ cb([]); });
+  }
 
   if(qs.get('paid')){
     document.title = 'Payment Received — Thank You';
@@ -92,23 +117,13 @@
     .then(function(j){
       if(j.error){ fail(j.error==='link_invalid' ? 'This secure link is no longer valid. Please use the exact button from your renewal email, or call our office.' : 'We couldn\'t load your renewal right now. Please try again in a few minutes, or call our office at 250-489-2031.'); return; }
 
-      var itemsHtml = '';
       var items = Array.isArray(j.items) ? j.items : [];
-      if(items.length){
-        itemsHtml = '<div class="items"><div class="items-head"><span>Your Season Services</span><span>Amount</span></div>';
-        items.forEach(function(it){
-          itemsHtml += '<div class="item"><div><div class="item-name">' + esc(it.name) + '</div>'
-            + (it.description ? '<div class="item-desc">' + esc(it.description) + '</div>' : '')
-            + (it.qty > 1 ? '<div class="item-desc">' + esc(it.qty) + ' &times; ' + money(it.rate) + '</div>' : '')
-            + '</div><div class="item-total">' + money(it.total) + '</div></div>';
-        });
-        itemsHtml += '</div>';
-      }
+      var itemsHtml = '<div id="itemslot">' + renderItems(items) + '</div>';
 
       var sCap = SEASONS[String(j.season||'').toLowerCase()] || seasonCap;
       var sWord = String(j.season||'') ? (String(j.season).toLowerCase() === 'annual' ? 'year' : String(j.season).toLowerCase()) : seasonWord;
       var html = '<h1>Prepay Your ' + sCap + ' Season</h1>'
-        + '<p class="addr">' + esc(j.client) + (j.address ? ' &mdash; ' + esc(j.address) : '') + '</p>'
+        + '<p class="addr">' + esc(String(j.client || '').replace(/\s*[\(\[]\s*(client|customer)\s*[\)\]]\s*$/i, '')) + (j.address ? ' &mdash; ' + esc(j.address) : '') + '</p>'
         + itemsHtml
         + '<div class="line"><span>Season Subtotal</span><span>' + money(j.subtotal) + '</span></div>'
         + '<div class="line"><span>GST</span><span>' + money(j.tax) + '</span></div>'
@@ -116,6 +131,13 @@
         + '<button id="paybtn" class="btn">Pay ' + money(j.total) + ' Now &nbsp;&rarr;</button>'
         + '<p class="small" style="margin-top:14px;"><span class="shield">&#128274;</span>You\'ll be taken to Authorize.net\'s bank-grade encrypted form to enter your card. Your card details never touch our systems.</p>';
       content.innerHTML = html;
+      if(!items.length){
+        // totals came back without a breakdown — pull the real service lines in behind it
+        loadItems(function(list){
+          var slot = document.getElementById('itemslot');
+          if(slot && list.length) slot.innerHTML = renderItems(list);
+        });
+      }
       document.getElementById('paybtn').addEventListener('click', function(ev){
         ev.preventDefault();
         var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Taking you to the secure form&hellip;';
